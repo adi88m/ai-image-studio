@@ -74,6 +74,71 @@ async function parseExifOrientation(file) {
   return 1;
 }
 
+async function decodeImageWithFallback(blob) {
+  // 1. Coba createImageBitmap (lebih tahan terhadap header JPEG WhatsApp di Android)
+  if ('createImageBitmap' in window) {
+    try {
+      const bitmap = await createImageBitmap(blob);
+      if (bitmap && bitmap.width > 0 && bitmap.height > 0) {
+        return {
+          source: bitmap,
+          width: bitmap.width,
+          height: bitmap.height,
+          cleanup: () => bitmap.close?.()
+        };
+      }
+    } catch {
+      // Lanjut ke fallback berikutnya
+    }
+  }
+
+  // 2. Coba via ObjectURL + Image
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('ObjectURL decode failed'));
+      image.src = objectUrl;
+    });
+    if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+      return {
+        source: img,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        cleanup: () => URL.revokeObjectURL(objectUrl)
+      };
+    }
+    URL.revokeObjectURL(objectUrl);
+  } catch {
+    URL.revokeObjectURL(objectUrl);
+  }
+
+  // 3. Fallback Terakhir: FileReader DataURL (Bypass blob: restriction di browser alternatif)
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+          resolve({
+            source: img,
+            width: img.naturalWidth,
+            height: img.naturalHeight,
+            cleanup: () => {}
+          });
+        } else {
+          reject(new Error('File gambar rusak atau format tidak didukung.'));
+        }
+      };
+      img.onerror = () => reject(new Error('File gambar rusak atau format tidak didukung.'));
+      img.src = reader.result;
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca file dari penyimpanan perangkat.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export async function normalizeImageFile(file, maxDimension = StudioBus.env.maxExportDim) {
   if (!file) throw new Error('File gambar tidak ditemukan.');
 
@@ -95,19 +160,12 @@ export async function normalizeImageFile(file, maxDimension = StudioBus.env.maxE
   }
 
   const orientation = await parseExifOrientation(workingBlob);
-  const objectUrl = URL.createObjectURL(workingBlob);
+  const decoded = await decodeImageWithFallback(workingBlob);
 
   try {
-    const img = await new Promise((resolve, reject) => {
-      const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error('File gambar rusak atau format tidak didukung.'));
-      image.src = objectUrl;
-    });
-
     const swapDims = orientation >= 5 && orientation <= 8;
-    const rawW = swapDims ? img.naturalHeight : img.naturalWidth;
-    const rawH = swapDims ? img.naturalWidth : img.naturalHeight;
+    const rawW = swapDims ? decoded.height : decoded.width;
+    const rawH = swapDims ? decoded.width : decoded.height;
 
     // Hard Canvas Dimension Guard (Anti-blank white canvas di Safari iOS / Android)
     const scale = Math.min(1, maxDimension / Math.max(rawW, rawH));
@@ -135,7 +193,7 @@ export async function normalizeImageFile(file, maxDimension = StudioBus.env.maxE
 
     const drawW = swapDims ? targetH : targetW;
     const drawH = swapDims ? targetW : targetH;
-    ctx.drawImage(img, 0, 0, drawW, drawH);
+    ctx.drawImage(decoded.source, 0, 0, drawW, drawH);
     ctx.restore();
 
     const maskCanvas = document.createElement('canvas');
@@ -152,7 +210,7 @@ export async function normalizeImageFile(file, maxDimension = StudioBus.env.maxE
       height: targetH
     };
   } finally {
-    URL.revokeObjectURL(objectUrl);
+    decoded.cleanup();
   }
 }
 
