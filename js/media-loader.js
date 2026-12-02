@@ -114,7 +114,7 @@ async function decodeImageWithFallback(blob) {
     URL.revokeObjectURL(objectUrl);
   }
 
-  // 3. Fallback Terakhir: FileReader DataURL (Bypass blob: restriction di browser alternatif)
+  // 3. Fallback Terakhir: FileReader DataURL
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -134,7 +134,7 @@ async function decodeImageWithFallback(blob) {
       img.onerror = () => reject(new Error('File gambar rusak atau format tidak didukung.'));
       img.src = reader.result;
     };
-    reader.onerror = () => reject(new Error('Gagal membaca file dari penyimpanan perangkat.'));
+    reader.onerror = () => reject(new Error('Izin baca penyimpanan ditolak oleh browser ini. Coba buka di Chrome atau izinkan akses Foto & Media pada pengaturan browser.'));
     reader.readAsDataURL(blob);
   });
 }
@@ -159,8 +159,16 @@ export async function normalizeImageFile(file, maxDimension = StudioBus.env.maxE
     workingBlob = Array.isArray(converted) ? converted[0] : converted;
   }
 
-  const orientation = await parseExifOrientation(workingBlob);
+  // Dekode gambar DULUAN sebelum menyentuh file.slice() agar stream Android tidak terputus
   const decoded = await decodeImageWithFallback(workingBlob);
+
+  // Baca EXIF secara opsional setelah gambar berhasil masuk ke memori
+  let orientation = 1;
+  try {
+    orientation = await parseExifOrientation(workingBlob);
+  } catch {
+    orientation = 1;
+  }
 
   try {
     const swapDims = orientation >= 5 && orientation <= 8;
