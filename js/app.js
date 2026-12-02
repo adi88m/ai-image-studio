@@ -38,6 +38,7 @@ class StudioAppCoordinator {
 
     // Daftarkan pelapor tinggi otomatis ke parent Blogger iframe
     this.setupIframeAutoHeight();
+    this.updateLayerCounter();
     RenderEngine.requestRender();
   }
 
@@ -85,8 +86,14 @@ class StudioAppCoordinator {
   }
 
   bindHeaderAndStageEvents() {
-    document.getElementById('btn-undo')?.addEventListener('click', () => StateStore.undo());
-    document.getElementById('btn-redo')?.addEventListener('click', () => StateStore.redo());
+    document.getElementById('btn-undo')?.addEventListener('click', () => {
+      StateStore.undo();
+      this.updateLayerCounter();
+    });
+    document.getElementById('btn-redo')?.addEventListener('click', () => {
+      StateStore.redo();
+      this.updateLayerCounter();
+    });
 
     // Keyboard Shortcuts
     window.addEventListener('keydown', (e) => {
@@ -94,9 +101,11 @@ class StudioAppCoordinator {
         e.preventDefault();
         if (e.shiftKey) StateStore.redo();
         else StateStore.undo();
+        this.updateLayerCounter();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
         StateStore.redo();
+        this.updateLayerCounter();
       }
     });
 
@@ -172,7 +181,6 @@ class StudioAppCoordinator {
         StateStore.state.selectedLayerId = layer.id;
         StateStore.state.activeToolMode = 'TRANSFORM';
 
-        document.getElementById('empty-onboarding')?.classList.add('hidden');
         this.updateLayerCounter();
         StateStore.snapshot();
         RenderEngine.requestRender();
@@ -244,7 +252,6 @@ class StudioAppCoordinator {
         }
 
         StateStore.state.selectedLayerId = layer.id;
-        document.getElementById('empty-onboarding')?.classList.add('hidden');
         this.updateLayerCounter();
         StateStore.snapshot();
         RenderEngine.requestRender();
@@ -290,8 +297,15 @@ class StudioAppCoordinator {
   }
 
   updateLayerCounter() {
+    const count = StateStore.state.layers.length;
     const el = document.getElementById('layer-count');
-    if (el) el.textContent = String(StateStore.state.layers.length);
+    if (el) el.textContent = String(count);
+
+    // Otomatis tampilkan kembali menu unggah saat semua layer/project dihapus (0 layer)
+    const emptyOnboarding = document.getElementById('empty-onboarding');
+    if (emptyOnboarding) {
+      emptyOnboarding.classList.toggle('hidden', count > 0);
+    }
   }
 
   renderLayersList() {
@@ -337,8 +351,21 @@ class StudioAppCoordinator {
       btnDel.onclick = () => {
         if (layer.mediaKey) AssetVault.disposeAsset(layer.mediaKey);
         StateStore.state.layers = StateStore.state.layers.filter((l) => l.id !== layer.id);
+
+        if (StateStore.state.selectedLayerId === layer.id) {
+          const lastLayer = StateStore.state.layers[StateStore.state.layers.length - 1];
+          StateStore.state.selectedLayerId = lastLayer ? lastLayer.id : null;
+        }
+
+        // Jika semua layer habis dihapus, tutup panel layer & reset latar belakang agar layar upload muncul utuh
+        if (StateStore.state.layers.length === 0) {
+          StateStore.state.background.type = 'transparent';
+          document.getElementById('layers-modal')?.classList.add('hidden');
+        }
+
         this.updateLayerCounter();
         this.renderLayersList();
+        StateStore.snapshot();
         RenderEngine.requestRender();
       };
 
@@ -368,10 +395,11 @@ class StudioAppCoordinator {
     const drawer = document.getElementById('active-control-drawer');
     if (!strip || !drawer) return;
 
+    // Menggunakan karakter emoji universal agar tidak muncul kotak kosong di Android/browser lama
     const hubConfigs = {
       'ai-studio': [
         { id: 'ai_rmbg', icon: '✨', label: 'Hapus BG AI', action: () => AISegmenter.runAISegmentation() },
-        { id: 'magic_wand', icon: '🪄', label: 'Magic Wand', action: () => AISegmenter.runMagicWandFloodFill() },
+        { id: 'magic_wand', icon: '🎯', label: 'Magic Wand', action: () => AISegmenter.runMagicWandFloodFill() },
         { id: 'bg_color', icon: '🎨', label: 'Ganti Latar', panel: () => this.renderBgColorPanel(drawer) },
         { id: 'auto_match', icon: '🌗', label: 'Match Warna', action: () => ColorEngine.autoMatchColorWithBackground() },
         { id: 'enhance_hd', icon: '💎', label: 'Enhance HD', action: () => ColorEngine.autoEnhanceLayer() },
@@ -387,10 +415,10 @@ class StudioAppCoordinator {
         { id: 'sheet_a4', icon: '📄', label: 'Cetak A4', action: () => this.handlePrintSheet('A4') }
       ],
       retouch: [
-        { id: 'brush_erase', icon: '🧽', label: 'Kuas Hapus', panel: () => this.renderBrushPanel(drawer, 'BRUSH_ERASE') },
+        { id: 'brush_erase', icon: '🧹', label: 'Kuas Hapus', panel: () => this.renderBrushPanel(drawer, 'BRUSH_ERASE') },
         { id: 'brush_restore', icon: '🖌️', label: 'Kuas Pulih', panel: () => this.renderBrushPanel(drawer, 'BRUSH_RESTORE') },
         { id: 'lasso_cut', icon: '✂️', label: 'Lasso Manual', panel: () => this.activateLassoMode(drawer) },
-        { id: 'blemish', icon: '🩹', label: 'Hapus Noda', panel: () => this.renderBrushPanel(drawer, 'BLEMISH') },
+        { id: 'blemish', icon: '➕', label: 'Hapus Noda', panel: () => this.renderBrushPanel(drawer, 'BLEMISH') },
         { id: 'sensor_blur', icon: '🕶️', label: 'Sensor Privasi', panel: () => this.renderBrushPanel(drawer, 'SENSOR') },
         { id: 'mask_reset', icon: '🔄', label: 'Reset Masker', action: () => AISegmenter.resetMask() }
       ],
@@ -413,7 +441,7 @@ class StudioAppCoordinator {
         { id: 'sig_blue', icon: '🖊️', label: 'TTD Biru PNG', action: () => extractTransparentSignature('blue') }
       ],
       social: [
-        { id: 'ig_3x3', icon: ' grid', label: 'IG Grid 3x3', action: () => splitInstagramGridAndZip(3, 3) },
+        { id: 'ig_3x3', icon: '▦', label: 'IG Grid 3x3', action: () => splitInstagramGridAndZip(3, 3) },
         { id: 'ig_3x1', icon: '🎞️', label: 'Carousel 3x1', action: () => splitInstagramGridAndZip(1, 3) },
         { id: 'wa_stiker', icon: '💬', label: 'Stiker WA 512', action: () => exportWhatsAppSticker512() },
         { id: 'qr_gen', icon: '📲', label: 'Buat QR Code', panel: () => this.renderQRPanel(drawer) }
@@ -434,7 +462,7 @@ class StudioAppCoordinator {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'sub-tool-btn';
-      btn.innerHTML = `<span style="font-size:17px">${tool.icon === ' grid' ? '▦' : tool.icon}</span><span>${tool.label}</span>`;
+      btn.innerHTML = `<span style="font-size:17px">${tool.icon}</span><span>${tool.label}</span>`;
       btn.addEventListener('click', () => {
         strip.querySelectorAll('.sub-tool-btn').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
