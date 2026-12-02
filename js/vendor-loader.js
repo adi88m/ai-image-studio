@@ -28,11 +28,12 @@ const VENDOR_REGISTRY = {
   ],
   imglyBg: [
     'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.4.5/+esm',
-    'https://esm.sh/@imgly/background-removal@1.4.5'
+    'https://esm.sh/@imgly/background-removal@1.4.5?bundle',
+    'https://unpkg.com/@imgly/background-removal@1.4.5/dist/index.mjs?module'
   ]
 };
 
-function injectScriptWithTimeout(url, timeoutMs = 8000) {
+function injectScriptWithTimeout(url, timeoutMs = 12000) {
   return new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = url;
@@ -69,7 +70,7 @@ export async function loadVendorScript(key) {
     let lastError = null;
     for (const url of urls) {
       try {
-        await injectScriptWithTimeout(url, 8500);
+        await injectScriptWithTimeout(url, 12000);
         return true;
       } catch (err) {
         lastError = err;
@@ -89,16 +90,24 @@ export async function loadVendorESModule(key) {
   const urls = VENDOR_REGISTRY[key];
   if (!urls) throw new Error(`ES Module tidak terdaftar: ${key}`);
 
+  // Beri waktu lebih longgar (30 detik) untuk modul AI berat di koneksi seluler
+  const timeoutMs = key === 'imglyBg' ? 30000 : 15000;
+
   const promise = (async () => {
     let lastError = null;
     for (const url of urls) {
+      let timer;
       try {
         const mod = await Promise.race([
           import(/* @vite-ignore */ url),
-          new Promise((_, rej) => setTimeout(() => rej(new Error('ESM Timeout')), 12000))
+          new Promise((_, rej) => {
+            timer = setTimeout(() => rej(new Error(`ESM Timeout (${url})`)), timeoutMs);
+          })
         ]);
+        clearTimeout(timer);
         return mod;
       } catch (err) {
+        clearTimeout(timer);
         lastError = err;
       }
     }
